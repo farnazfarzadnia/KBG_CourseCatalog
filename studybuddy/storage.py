@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(os.environ.get("STUDYBUDDY_HOME", Path(__file__).resolve().parent.parent))
@@ -60,3 +61,14 @@ def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@contextmanager
+def use_data_dir(path: Path):
+    """Temporarily keep student data somewhere else (e.g. the generated demo class)."""
+    global DATA_DIR
+    before, DATA_DIR = DATA_DIR, Path(path)
+    try:
+        yield DATA_DIR
+    finally:
+        DATA_DIR = before

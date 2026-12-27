@@ -1,4 +1,4 @@
-# Demo script (about 5 minutes)
+# Demo script (about 7 minutes)
 
 Start the app and open it in a browser:
 
@@ -47,6 +47,18 @@ app that podcasts and evenings suit them best. Their study history says otherwis
    tone or add a rule and save: the file updates at once and the buddy follows it from the next
    message. Download it as a zip for Claude.ai, so the student can take "how to teach me" with them.
 7. **Know yourself.** The questionnaire and the 4-question morning/evening check.
+
+## Teacher dashboard (2 more minutes)
+
+Log out, then **Open the teacher dashboard** and pick *Applied Econometrics*:
+- **Where the class struggles:** time series and hypothesis testing, with the common
+  confusions ("p-value read as P(H0 is true)") and the finding that students answered far more
+  often right after a visual explanation. That is a concrete thing to change in next week's lecture.
+- **Every concept in the course**, **what helped**, **when students study** (evenings and Sunday:
+  a hint for office hours and deadlines) and the **weekly trend**.
+- **Gaps in the programme:** concepts a course expects that no earlier course teaches, straight
+  from the course catalogue.
+- Point out the privacy rules: opt-in, totals only, nothing below 5 students.
 
 ## Points to make
 

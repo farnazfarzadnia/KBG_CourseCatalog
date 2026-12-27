@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from datetime import datetime
 
 import anthropic
 import pandas as pd
 import streamlit as st
 
-from studybuddy import catalog, courses, demo, mastery, profile as prof, roadmap, signals, skillfile, storage
+from studybuddy import (catalog, classroom, courses, demo, mastery, profile as prof, roadmap, signals,
+                        skillfile, storage)
 from studybuddy.buddy import StudyBuddy, read_notes
 
 st.set_page_config(page_title="StudyBuddy", page_icon="📚", layout="wide")
@@ -19,6 +21,147 @@ LIVE_CHAT = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPI
 
 if catalog.available() and demo.DEMO_ID not in storage.list_students():
     demo.create_demo_student(force=False)  # so a fresh install (or a hosted demo) has someone to show
+
+
+# ------------------------------------------------------- teacher dashboard ---
+STATUS_COLORS = {"mastered": "#1b64be", "solid": "#84b9f3", "weak": "#dc3c3d", "untested": "#c4c4c4"}
+STATUS_LABELS = {"mastered": "Mastered", "solid": "Solid", "weak": "Weak", "untested": "Not checked yet"}
+
+
+def teacher_page() -> None:
+    import altair as alt
+    st.sidebar.title("📚 StudyBuddy")
+    st.sidebar.markdown("**Teacher view**")
+    if st.sidebar.button("Log out"):
+        st.session_state.clear()
+        st.rerun()
+    source = st.sidebar.radio("Class", ["demo", "local"],
+                              format_func=lambda k: {"demo": "Demo class (80 fictional students)",
+                                                     "local": "Students on this machine who share"}[k])
+    if source == "demo" and st.sidebar.button("Regenerate demo class", help="Recreate the fictional class"):
+        classroom.generate_demo_class(force=True)
+    students = classroom.load_class(source)
+    course_list = classroom.courses_with_students(students)
+    st.sidebar.caption(f"Only anonymous totals, only from students who chose to share, and nothing is shown "
+                       f"when fewer than {classroom.K_MIN} students are behind a figure.")
+    if not course_list:
+        st.title("Teacher dashboard")
+        st.info("No students share their progress yet. Students can opt in under **Know yourself**.")
+        return
+    counts = Counter(c for s_ in students for c in s_["progress"]["courses"])
+    course = st.sidebar.selectbox("Course", course_list,
+                                  format_func=lambda c: f"{courses.course_title(c)} ({counts[c]})")
+    rep = classroom.course_report(students, course)
+    st.title(courses.course_title(course))
+    if rep["suppressed"]:
+        st.warning(f"Only {rep['n']} sharing student(s) take this course. Figures appear from "
+                   f"{rep['k']} students, so no one can be identified.")
+        return
+    st.caption("Anonymous class view" + (" · fictional demo data" if source == "demo" else ""))
+    cols = st.columns(4)
+    cols[0].metric("Students sharing", rep["n"])
+    cols[1].metric("Check answers", rep["checks"])
+    cols[2].metric("Answered right", f"{rep['accuracy']:.0%}" if rep["accuracy"] is not None else "-")
+    hard = sum(1 for r in rep["concepts"] if r["share_weak"] and r["share_weak"] >= 0.5 and r["tested"] >= rep["k"])
+    cols[3].metric("Concepts where half are weak", hard)
+
+    st.subheader("Where the class struggles")
+    if not rep["struggles"]:
+        st.caption("Not enough checks yet.")
+    for r in rep["struggles"][:4]:
+        with st.container(border=True):
+            st.markdown(f"🟠 **{r['label']}** · {r['share_weak']:.0%} of the students who were checked are weak")
+            st.caption(r["suggestion"])
+            if len(r["confusions"]) > 1:
+                st.caption("Other confusions: " + "; ".join(f"{l} ({n})" for l, n in r["confusions"][1:]))
+
+    if rep["readiness"]:
+        st.subheader("Ready for this course?")
+        st.caption("Prior knowledge the course expects, and how many students are weak or not yet checked on it.")
+        for r in sorted(rep["readiness"], key=lambda r: -r["share_not_ready"]):
+            st.progress(1 - r["share_not_ready"],
+                        text=f"{r['label']}: {r['not_ready']} of {rep['n']} students not ready yet")
+
+    st.subheader("Every concept in the course")
+    rows = [{"concept": r["label"], "status": STATUS_LABELS[stt], "students": r[stt],
+             "share": r[stt] / rep["n"], "order": i, "sort": -(r["share_weak"] or 0)}
+            for r in rep["concepts"] for i, stt in enumerate(classroom.STATUSES)]
+    chart = alt.Chart(alt.Data(values=rows)).mark_bar(stroke="white", strokeWidth=2, height=16).encode(
+        y=alt.Y("concept:N", sort=alt.EncodingSortField("sort", order="ascending"), title=None,
+                axis=alt.Axis(labelOverlap=False, labelLimit=260)),
+        x=alt.X("students:Q", stack="zero", title="students"),
+        color=alt.Color("status:N", title=None,
+                        scale=alt.Scale(domain=[STATUS_LABELS[k] for k in classroom.STATUSES],
+                                        range=[STATUS_COLORS[k] for k in classroom.STATUSES]),
+                        legend=alt.Legend(orient="top")),
+        order=alt.Order("order:Q"),
+        tooltip=[alt.Tooltip("concept:N"), alt.Tooltip("status:N"), alt.Tooltip("students:Q"),
+                 alt.Tooltip("share:Q", format=".0%", title="share of class")],
+    ).properties(height=30 * len(rep["concepts"]) + 40)
+    st.altair_chart(chart, use_container_width=True)
+    table = pd.DataFrame(classroom.report_rows(rep))
+    with st.expander("Table view"):
+        st.dataframe(table, hide_index=True, use_container_width=True)
+    st.download_button("⬇️ Download as CSV", table.to_csv(index=False), file_name=f"{course}_class.csv",
+                       mime="text/csv")
+
+    left, right = st.columns(2)
+    with left:
+        st.subheader("What helped")
+        st.caption("Share of right answers after an explanation in each format (all concepts of the course).")
+        fa = [{"format": m, "accuracy": v["accuracy"], "answers": v["n"]} for m, v in rep["format_accuracy"].items()]
+        if fa:
+            st.altair_chart(alt.Chart(alt.Data(values=fa)).mark_bar(color="#257de0", height=18,
+                                                                    cornerRadiusEnd=4).encode(
+                y=alt.Y("format:N", sort="-x", title=None),
+                x=alt.X("accuracy:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1]), title=None),
+                tooltip=[alt.Tooltip("format:N"), alt.Tooltip("accuracy:Q", format=".0%"),
+                         alt.Tooltip("answers:Q")]).properties(height=170), use_container_width=True)
+        pref = rep["format_preference"]
+        if pref:
+            top = sorted(pref, key=pref.get, reverse=True)
+            st.caption("How the class learns best (learned from behaviour): "
+                       + ", ".join(f"{m} {pref[m]:.0%}" for m in top))
+    with right:
+        st.subheader("When students study")
+        st.caption("Check answers by weekday and hour: a hint for office hours and deadlines.")
+        if rep["activity"]:
+            st.altair_chart(alt.Chart(alt.Data(values=rep["activity"])).mark_rect(
+                stroke="white", strokeWidth=2, cornerRadius=3).encode(
+                x=alt.X("hour:O", title="hour", axis=alt.Axis(labelAngle=0)),
+                y=alt.Y("weekday:N", sort=classroom.WEEKDAYS, title=None, axis=alt.Axis(labelOverlap=False)),
+                color=alt.Color("checks:Q", title="answers",
+                                scale=alt.Scale(range=["#cce3fd", "#0e3d7e"])),
+                tooltip=[alt.Tooltip("weekday:N"), alt.Tooltip("hour:O"), alt.Tooltip("checks:Q", title="answers")],
+            ).properties(height=210), use_container_width=True)
+
+    if len(rep["weekly"]) > 1:
+        st.subheader("Week by week")
+        w1, w2 = st.columns(2)
+        weeks = [{**w, "label": datetime.fromisoformat(w["week"]).strftime("%d %b")} for w in rep["weekly"]]
+        base = alt.Chart(alt.Data(values=weeks)).encode(
+            x=alt.X("label:O", sort=None, title="week starting", axis=alt.Axis(labelAngle=0)))
+        w1.altair_chart(base.mark_bar(color="#257de0", cornerRadiusEnd=4, width={"band": 0.6}).encode(
+            y=alt.Y("checks:Q", title="check answers"),
+            tooltip=[alt.Tooltip("label:O", title="week of"), "checks:Q"]).properties(height=180),
+            use_container_width=True)
+        w2.altair_chart(base.mark_line(color="#257de0", strokeWidth=2, point=alt.OverlayMarkDef(size=64)).encode(
+            y=alt.Y("accuracy:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1]), title="answered right"),
+            tooltip=[alt.Tooltip("label:O", title="week of"), alt.Tooltip("accuracy:Q", format=".0%")]
+        ).properties(height=180), use_container_width=True)
+
+    st.subheader("Gaps in the programme")
+    st.caption("From the course catalogue, no student data: concepts a course expects as prior knowledge "
+               "that no earlier course on the track teaches.")
+    track = st.radio("Track", ["applied", "advanced"], horizontal=True,
+                     format_func=lambda k: prof.TRACKS[k], key="gap_track")
+    gaps = classroom.curriculum_gaps(track)
+    if gaps:
+        st.dataframe(pd.DataFrame([{"course": f"{g['title']} ({g['course']})", "when": g["stage"],
+                                    "expects": g["label"], "from the course description": g["evidence"]}
+                                   for g in gaps]), hide_index=True, use_container_width=True)
+    else:
+        st.caption("No gaps found on this track.")
 
 
 # ------------------------------------------------------------- welcome ---
@@ -76,7 +219,19 @@ def welcome() -> None:
                         "Next, answer a few questions in **Know yourself** so your buddy knows how you learn.")
                     st.rerun()
         st.caption("Your courses for the current semester are added automatically.")
+    with st.container(border=True):
+        t1, t2 = st.columns([3, 1])
+        t1.markdown("**Teacher?** See what your class finds hard in your course, anonymously: struggling "
+                    "concepts, common confusions, what helped, and gaps in the programme. The demo uses a "
+                    "fictional class of 80 students.")
+        if t2.button("Open the teacher dashboard", use_container_width=True):
+            st.session_state.role = "teacher"
+            st.rerun()
 
+
+if st.session_state.get("role") == "teacher":
+    teacher_page()
+    st.stop()
 
 student_id = st.session_state.get("student")
 if student_id not in storage.list_students():
@@ -223,6 +378,10 @@ with tab_me:
             before = prev_chrono.get("answers", {}).get(q["id"])
             chrono[q["id"]] = st.radio(q["text"], opts, horizontal=True, key=f"chrono_{student_id}_{q['id']}",
                                        index=opts.index(before) if before in opts else None)
+        share = st.checkbox("Share my progress anonymously with my teachers",
+                            value=bool((existing or {}).get("share_with_teachers")),
+                            help="Teachers see only class totals (never your name), and only when at least "
+                                 f"{classroom.K_MIN} students share. You can turn this off at any time.")
         st.markdown("**Rate your background** (1 = never seen it, 5 = very confident)")
         cols = st.columns(len(prof.FOUNDATIONS))
         found = {f: cols[i].slider(f.replace("_", " "), 1, 5,
@@ -237,11 +396,12 @@ with tab_me:
                                      track=track, chronotype=answered)
                 if answered is None and prev_chrono:
                     p["stated"]["chronotype"] = prev_chrono
-                if existing:  # keep observed history, creation date, start term and demo flag
-                    for k in ("created", "observed", "learned", "start_term", "demo"):
+                p["share_with_teachers"] = share
+                if existing:  # keep history, start term, demo flag and answer-style settings
+                    for k in ("created", "observed", "learned", "start_term", "demo", "output", "language"):
                         if k in existing:
                             p[k] = existing[k]
-                    prof.save_profile(p)
+                prof.save_profile(p)
                 st.session_state.student = p["student_id"]
                 st.success("Saved!")
                 st.rerun()

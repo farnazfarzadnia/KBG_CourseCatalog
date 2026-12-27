@@ -244,3 +244,32 @@ def test_student_skill_file(tmp_path):
     assert names == ["study-buddy-kim-test/SKILL.md"]
     dest = skillfile.install(sid, skills_dir=tmp_path)
     assert dest == tmp_path / "study-buddy-kim-test" / "SKILL.md" and dest.read_text().startswith("---")
+
+
+def test_teacher_dashboard_finds_what_the_class_struggles_with(tmp_path, monkeypatch):
+    from studybuddy import classroom
+    monkeypatch.setattr(classroom, "DEMO_CLASS_DIR", tmp_path / "demo_class")
+    classroom.generate_demo_class()
+    students = classroom.load_class("demo")
+    assert len(students) == 80 and all(s["profile"]["share_with_teachers"] for s in students)
+    rep = classroom.course_report(students, TEACHING)
+    assert not rep["suppressed"] and rep["n"] >= classroom.K_MIN
+    top = [r["concept"] for r in rep["struggles"][:3]]
+    assert {"hypothesis_testing", "time_series"} & set(top)           # the hard concepts surface
+    ht = next(r for r in rep["struggles"] if r["concept"] == "hypothesis_testing")
+    assert "visual" in ht["suggestion"] and ht["confusions"]          # the format that helped, and why
+    easy = next(r for r in rep["concepts"] if r["concept"] == "linear_regression")
+    assert easy not in rep["struggles"]
+    assert sum(sum(r[s] for s in classroom.STATUSES) == rep["n"] for r in rep["concepts"]) == len(rep["concepts"])
+    assert rep["activity"] and rep["weekly"] and rep["format_accuracy"]
+    # nobody can be singled out
+    assert classroom.course_report(students[:3], TEACHING)["suppressed"]
+    # students who did not opt in are left out
+    assert classroom.load_class("local") == []
+
+
+def test_curriculum_gaps_come_from_the_graph():
+    from studybuddy import classroom
+    gaps = classroom.curriculum_gaps("applied")
+    for g in gaps:
+        assert g["concept"] in {l["concept"] for l in catalog.course_links(g["course"]) if l["role"] == "REQUIRES"}

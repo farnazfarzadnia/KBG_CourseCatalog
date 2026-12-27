@@ -139,6 +139,7 @@ def create_demo_student(force: bool = True) -> str:
     p["created"] = _at(105, 10).isoformat()
     p["start_term"] = f"{date.today().year if date.today().month >= 9 else date.today().year - 1}-09"
     p["demo"] = True
+    p["share_with_teachers"] = True
     prof.save_profile(p)
     for code in COURSES:
         mastery.enroll(DEMO_ID, p, code)

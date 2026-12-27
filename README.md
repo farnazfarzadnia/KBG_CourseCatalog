@@ -56,6 +56,21 @@ After logging in: **🏠 Home** (this semester, where you need help, what your b
 **🗺️ My road map** (search, programme board, where you need help) → **📋 Course plan** →
 **💬 Study buddy** (needs Claude credentials: `ant auth login` or `ANTHROPIC_API_KEY`).
 
+### Teacher dashboard
+
+**Open the teacher dashboard** on the welcome screen. For one course it shows, anonymously:
+where the class struggles (share of checked students who are weak, the most common
+confusions, and which explanation format led to more right answers, suggested only when the
+difference passes a significance test), readiness on the prior knowledge the course expects,
+every concept's status across the class, when students study (weekday × hour), the week-by-week
+trend, a CSV export, and **gaps in the programme**: concepts a course expects that no earlier
+course on the track teaches, read from the catalogue graph without any student data.
+
+Privacy: students opt in (*Share my progress anonymously with my teachers* in Know yourself);
+teachers see totals only, never names, and nothing when fewer than 5 students are behind a
+figure. The demo uses a fictional class of 80 students generated with the same code as real
+students and kept apart in `data/demo_class/`. Code: `studybuddy/classroom.py`.
+
 ### Each student's study skill (SKILL.md)
 
 StudyBuddy keeps one file per student that says how to teach them, in the Agent Skills

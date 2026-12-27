@@ -277,6 +277,7 @@ def new_profile(
         "goals": goals,
         "language": language,
         "track": track if track in TRACKS else "",
+        "share_with_teachers": False,  # opt-in: anonymous progress in the teacher dashboard
         "created": datetime.now(timezone.utc).isoformat(),
         "stated": {
             "answers": answers,
