@@ -10,3 +10,5 @@ data/raw/*
 !data/raw/.gitkeep
 # Personal student data (profiles, progress, chats) stays on the student's machine
 data/students/
+# Generated fictional demo class for the teacher dashboard
+data/demo_class/
